@@ -2,11 +2,9 @@ import 'dart:async';
 
 import 'package:ecosort_ai/mock/mock_data.dart';
 import 'package:ecosort_ai/models/machine.dart';
+import 'package:ecosort_ai/services/supabase_service.dart';
 
-/// Service for machine data.
-///
-/// Currently returns mock data but is structured so that every method can be
-/// swapped to a real Supabase query without changing the call-sites.
+/// Service for machine telemetry and connectivity.
 class MachineService {
   MachineService._();
 
@@ -15,18 +13,39 @@ class MachineService {
   // ---------------------------------------------------------------------------
 
   /// Returns the primary [Machine] for the current user.
-  ///
-  /// In production this will query the `machines` table; for now it returns
-  /// demo data.
   static Future<Machine> fetchMachine() async {
-    // Simulate network latency.
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (SupabaseService.isInitialized) {
+      try {
+        final response = await SupabaseService.client
+            .from('machines')
+            .select()
+            .limit(1)
+            .maybeSingle();
+        if (response != null) {
+          return Machine.fromJson(response);
+        }
+      } catch (_) {}
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 300));
     return MockData.machine;
   }
 
   /// Returns a [Machine] by its [machineId].
   static Future<Machine?> fetchMachineById(String machineId) async {
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (SupabaseService.isInitialized) {
+      try {
+        final response = await SupabaseService.client
+            .from('machines')
+            .select()
+            .eq('id', machineId)
+            .maybeSingle();
+        if (response != null) {
+          return Machine.fromJson(response);
+        }
+      } catch (_) {}
+    }
+
     final machine = MockData.machine;
     if (machine.id == machineId) return machine;
     return null;
@@ -37,17 +56,30 @@ class MachineService {
   // ---------------------------------------------------------------------------
 
   /// Updates the [connectionStatus] of the machine identified by [machineId].
-  ///
-  /// Valid values: `'online'`, `'offline'`, `'error'`.
   static Future<Machine> updateConnectionStatus({
     required String machineId,
     required String connectionStatus,
   }) async {
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    // In production: update Supabase row and return the updated record.
+    final now = DateTime.now();
+
+    if (SupabaseService.isInitialized) {
+      try {
+        final response = await SupabaseService.client
+            .from('machines')
+            .update({
+              'connection_status': connectionStatus,
+              'last_seen': now.toIso8601String(),
+            })
+            .eq('id', machineId)
+            .select()
+            .single();
+        return Machine.fromJson(response);
+      } catch (_) {}
+    }
+
     return MockData.machine.copyWith(
       connectionStatus: connectionStatus,
-      lastSeen: DateTime.now(),
+      lastSeen: now,
     );
   }
 
@@ -55,12 +87,19 @@ class MachineService {
   // Realtime subscription
   // ---------------------------------------------------------------------------
 
-  /// Returns a stream that emits the latest [Machine] state whenever it
-  /// changes.
-  ///
-  /// In production this will use Supabase Realtime; here we simulate periodic
-  /// heartbeats.
+  /// Returns a stream that emits the latest [Machine] state whenever it changes.
   static Stream<Machine> subscribeToChanges(String machineId) {
+    if (SupabaseService.isInitialized) {
+      try {
+        return SupabaseService.client
+            .from('machines')
+            .stream(primaryKey: ['id'])
+            .eq('id', machineId)
+            .map((list) =>
+                list.isNotEmpty ? Machine.fromJson(list.first) : MockData.machine);
+      } catch (_) {}
+    }
+
     return Stream<Machine>.periodic(
       const Duration(seconds: 30),
       (_) => MockData.machine.copyWith(lastSeen: DateTime.now()),

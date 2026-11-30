@@ -23,9 +23,10 @@ class AppConstants {
     'organic': 'Organic',
   };
 
-  // TODO: Replace with your Supabase project URL.
-  static const String supabaseUrl = '';
+  /// Supabase project URL.
+  static const String supabaseUrl = 'https://jrijmndjwkcgghyqpevj.supabase.co';
 
-  // TODO: Replace with your Supabase anonymous/public key.
-  static const String supabaseAnonKey = '';
+  /// Supabase publishable API key.
+  static const String supabaseAnonKey =
+      'sb_publishable_04AZ4JYZAcMPNNbAllXJRA_SFJQAqrX';
 }
