@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ecosort_ai/core/theme/app_theme.dart';
 import 'package:ecosort_ai/screens/dashboard/dashboard_screen.dart';
 import 'package:ecosort_ai/screens/main_navigation_screen.dart';
 import 'package:ecosort_ai/services/auth_service.dart';
@@ -95,5 +96,27 @@ void main() {
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
     expect(find.text('Profile & Settings'), findsOneWidget);
+  });
+
+  testWidgets('Ask AI floating button renders as aligned pill above bottom nav with AppTheme', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const MainNavigationScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fabFinder = find.byType(FloatingActionButton);
+    expect(fabFinder, findsOneWidget);
+
+    final fab = tester.widget<FloatingActionButton>(fabFinder);
+    expect(fab.shape, isA<StadiumBorder>());
+
+    final fabRect = tester.getRect(fabFinder);
+    final navRect = tester.getRect(find.byType(NavigationBar));
+    expect(fabRect.width, greaterThan(fabRect.height));
+    expect(fabRect.bottom, lessThan(navRect.top));
+    expect(fabRect.right, equals(800.0 - 16.0));
   });
 }

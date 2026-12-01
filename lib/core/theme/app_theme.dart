@@ -291,11 +291,20 @@ class AppTheme {
       ),
 
       // ---------- Floating Action Button ----------
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: AppColors.primary,
         foregroundColor: AppColors.onPrimary,
         elevation: 4,
-        shape: CircleBorder(),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        extendedPadding: const EdgeInsets.symmetric(horizontal: 18),
+        extendedIconLabelSpacing: 8,
+        extendedTextStyle: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.1,
+        ),
       ),
 
       // ---------- Chip ----------

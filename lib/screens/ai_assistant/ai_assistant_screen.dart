@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:ecosort_ai/core/theme/app_colors.dart';
 import 'package:ecosort_ai/models/app_message.dart';
 import 'package:ecosort_ai/services/groq_ai_service.dart';
+import 'package:ecosort_ai/widgets/ai_markdown_message.dart';
 
 class AiAssistantScreen extends StatefulWidget {
   final GroqAiService? service;
@@ -21,7 +24,8 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
 
   final List<String> _suggestedQuestions = [
     'What type of waste is an apple?',
-    'Which waste category has the highest collection?',
+    'What is the pencil waste category?',
+    'Compare collected waste by category.',
     'Explain the inductive proximity sensor.',
     'Explain the capacitive moisture sensor.',
     'What is the function of the RGB colour sensor?',
@@ -38,7 +42,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         type: AppMessageType.info,
         title: 'EcoSort Assistant',
         message:
-            'Hello! Ask me about waste classification, ESP32 sensors, or your live Supabase collection telemetry.',
+            '### Welcome to EcoSort AI\n'
+            'Ask me about **waste classification**, **ESP32-S3 sensors** '
+            '(`Inductive`, `Moisture`, `TCS3200 RGB`), or your live **Supabase** collection telemetry.',
         chatType: AiChatMessageType.system,
         metadata: const {'source_label': 'System Notice'},
       ),
@@ -124,25 +130,42 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         backgroundColor: AppColors.surface,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: AppColors.onSurface),
+          icon: const Icon(Icons.arrow_back, color: AppColors.aiDarkGreen),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: const Row(
           children: [
-            Text(
-              'EcoSort AI Assistant',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: AppColors.onSurface,
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: AppColors.aiLightGreen,
+              child: Icon(
+                Icons.smart_toy_outlined,
+                size: 18,
+                color: AppColors.aiPrimaryGreen,
               ),
             ),
-            Text(
-              'Supabase Edge Proxy · Groq LLM',
-              style: TextStyle(
-                fontSize: 11,
-                color: AppColors.onSurfaceVariant,
+            SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'EcoSort AI Assistant',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.aiDarkGreen,
+                    ),
+                  ),
+                  Text(
+                    'Groq LLM · Supabase Verified Context',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: AppColors.aiTeal,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -153,7 +176,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
           children: [
             // Suggested Questions Strip
             Container(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: const EdgeInsets.symmetric(vertical: 10),
               color: AppColors.surface,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -165,10 +188,16 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                       child: ActionChip(
                         label: Text(
                           q,
-                          style: const TextStyle(fontSize: 12),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: AppColors.aiDarkGreen,
+                          ),
                         ),
-                        backgroundColor: AppColors.surfaceContainerLow,
-                        side: const BorderSide(color: AppColors.outlineVariant),
+                        backgroundColor: AppColors.aiLightGreen,
+                        side: BorderSide(
+                          color: AppColors.aiPrimaryGreen.withValues(alpha: 0.25),
+                        ),
                         onPressed: () => _sendMessage(q),
                       ),
                     );
@@ -182,45 +211,21 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
             Expanded(
               child: ListView.builder(
                 controller: _scrollController,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                itemCount: _messages.length,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                itemCount: _messages.length + (_isLoading ? 1 : 0),
                 itemBuilder: (context, index) {
+                  if (_isLoading && index == _messages.length) {
+                    return _buildLoadingBubble();
+                  }
                   final msg = _messages[index];
-                  return _buildMessageBubble(msg);
+                  return _buildMessageBubble(context, msg);
                 },
               ),
             ),
 
-            if (_isLoading)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                alignment: Alignment.centerLeft,
-                child: const Row(
-                  children: [
-                    SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    SizedBox(width: 10),
-                    Text(
-                      'Analyzing telemetry with Groq...',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppColors.onSurfaceVariant,
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
             // Input Bar
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: const BoxDecoration(
                 color: AppColors.surface,
                 border: Border(
@@ -228,23 +233,50 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                 ),
               ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
-                    child: TextField(
-                      controller: _promptController,
-                      decoration: const InputDecoration(
-                        hintText: 'Ask about waste sorting, sensors, or stats...',
-                        hintStyle: TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant),
-                        border: InputBorder.none,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: AppColors.outlineVariant),
                       ),
-                      maxLines: null,
-                      onSubmitted: (_) => _sendMessage(),
+                      child: TextField(
+                        controller: _promptController,
+                        decoration: const InputDecoration(
+                          hintText: 'Ask about waste sorting, sensors, or stats...',
+                          hintStyle: TextStyle(
+                            fontSize: 13.5,
+                            color: AppColors.onSurfaceVariant,
+                          ),
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
+                          ),
+                        ),
+                        maxLines: 4,
+                        minLines: 1,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => _sendMessage(),
+                      ),
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.send_rounded, color: AppColors.primary),
-                    onPressed: () => _sendMessage(),
+                  const SizedBox(width: 8),
+                  CircleAvatar(
+                    radius: 22,
+                    backgroundColor: _isLoading
+                        ? AppColors.outline
+                        : AppColors.aiPrimaryGreen,
+                    child: IconButton(
+                      icon: const Icon(
+                        Icons.send_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      onPressed: _isLoading ? null : () => _sendMessage(),
+                    ),
                   ),
                 ],
               ),
@@ -255,25 +287,79 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     );
   }
 
-  Widget _buildMessageBubble(AppMessage msg) {
+  Widget _buildLoadingBubble() {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 16, right: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16).copyWith(
+            bottomLeft: const Radius.circular(4),
+          ),
+          border: Border.all(
+            color: AppColors.aiPrimaryGreen.withValues(alpha: 0.25),
+          ),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppColors.aiPrimaryGreen,
+              ),
+            ),
+            SizedBox(width: 10),
+            Text(
+              'Analyzing telemetry with Groq...',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: AppColors.aiDarkGreen,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMessageBubble(BuildContext context, AppMessage msg) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final maxBubbleWidth = math.min(screenWidth * 0.86, 540.0);
+
     if (msg.isUser) {
       return Align(
         alignment: Alignment.centerRight,
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 12, left: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: BorderRadius.circular(16).copyWith(
-              bottomRight: const Radius.circular(2),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxBubbleWidth * 0.9),
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppColors.aiPrimaryGreen,
+              borderRadius: BorderRadius.circular(18).copyWith(
+                bottomRight: const Radius.circular(4),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.aiDarkGreen.withValues(alpha: 0.12),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
             ),
-          ),
-          child: Text(
-            msg.message,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 14,
-              height: 1.3,
+            child: Text(
+              msg.message,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                height: 1.4,
+              ),
             ),
           ),
         ),
@@ -282,112 +368,162 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
 
     final isGroqAi = msg.metadata?['source'] == 'groq_ai';
     final isOfflineFallback = msg.type == AppMessageType.ai_fallback;
-    final isError =
-        msg.type == AppMessageType.error || msg.type == AppMessageType.validation;
+    final isError = msg.type == AppMessageType.error ||
+        msg.type == AppMessageType.validation ||
+        msg.type == AppMessageType.authentication;
+    final isRateLimit = msg.type == AppMessageType.rate_limit;
     final sourceLabel = msg.metadata?['source_label'] as String?;
     final dataBadge = msg.metadata?['data_badge'] as String?;
 
+    Color cardBackground;
+    Color cardBorder;
+    if (isError) {
+      cardBackground = AppColors.aiCriticalBg;
+      cardBorder = AppColors.aiCriticalRed.withValues(alpha: 0.35);
+    } else if (isOfflineFallback || isRateLimit) {
+      cardBackground = AppColors.surface;
+      cardBorder = AppColors.aiWarningOrange.withValues(alpha: 0.45);
+    } else if (isGroqAi) {
+      cardBackground = AppColors.surface;
+      cardBorder = AppColors.aiPrimaryGreen.withValues(alpha: 0.3);
+    } else {
+      cardBackground = AppColors.aiLightGreen.withValues(alpha: 0.55);
+      cardBorder = AppColors.outlineVariant;
+    }
+
     return Align(
       alignment: Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 14, right: 36),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: isGroqAi ? AppColors.surface : msg.containerColor,
-          borderRadius: BorderRadius.circular(16).copyWith(
-            bottomLeft: const Radius.circular(2),
-          ),
-          border: Border.all(
-            color: isError
-                ? AppColors.error.withValues(alpha: 0.35)
-                : (isGroqAi
-                    ? AppColors.primary.withValues(alpha: 0.35)
-                    : AppColors.outlineVariant),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                Icon(msg.icon, size: 16, color: msg.color),
-                Text(
-                  msg.title,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: msg.color,
-                  ),
-                ),
-                if (sourceLabel != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: isGroqAi
-                          ? AppColors.primaryContainer
-                          : (isOfflineFallback
-                              ? AppColors.warningContainer
-                              : AppColors.surfaceContainer),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      sourceLabel,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        color: isGroqAi
-                            ? AppColors.onPrimaryContainer
-                            : (isOfflineFallback
-                                ? AppColors.onWarningContainer
-                                : AppColors.onSurfaceVariant),
-                      ),
-                    ),
-                  ),
-                if (dataBadge != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: AppColors.secondaryContainer,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      dataBadge,
-                      style: const TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.onSecondaryContainer,
-                      ),
-                    ),
-                  ),
-              ],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: cardBackground,
+            borderRadius: BorderRadius.circular(18).copyWith(
+              bottomLeft: const Radius.circular(4),
             ),
-            const SizedBox(height: 8),
-            Text(
-              msg.message,
-              style: const TextStyle(
-                fontSize: 13.5,
-                color: AppColors.onSurface,
-                height: 1.4,
-              ),
-            ),
-            if (msg.retryAction != null) ...[
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: msg.retryAction,
-                icon: const Icon(Icons.refresh, size: 14),
-                label: const Text('Retry Request', style: TextStyle(fontSize: 12)),
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size(50, 30),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
+            border: Border.all(color: cardBorder),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.03),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
               ),
             ],
-          ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Header: Icon, Title, Source Label & Data Badge
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  Icon(
+                    msg.icon,
+                    size: 16,
+                    color: isGroqAi
+                        ? AppColors.aiPrimaryGreen
+                        : (isError
+                            ? AppColors.aiCriticalRed
+                            : (isOfflineFallback || isRateLimit
+                                ? AppColors.aiWarningOrange
+                                : AppColors.aiDarkGreen)),
+                  ),
+                  Text(
+                    msg.title,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: isGroqAi
+                          ? AppColors.aiDarkGreen
+                          : (isError
+                              ? AppColors.aiCriticalRed
+                              : AppColors.aiNormalText),
+                    ),
+                  ),
+                  if (sourceLabel != null)
+                    _buildBadge(
+                      label: sourceLabel,
+                      bgColor: isGroqAi
+                          ? AppColors.aiLightGreen
+                          : (isOfflineFallback || isRateLimit
+                              ? AppColors.aiWarningBg
+                              : (isError
+                                  ? AppColors.aiCriticalBg
+                                  : AppColors.surface)),
+                      textColor: isGroqAi
+                          ? AppColors.aiDarkGreen
+                          : (isOfflineFallback || isRateLimit
+                              ? AppColors.aiWarningText
+                              : (isError
+                                  ? AppColors.aiCriticalRed
+                                  : AppColors.onSurfaceVariant)),
+                    ),
+                  if (dataBadge != null)
+                    _buildBadge(
+                      label: dataBadge,
+                      bgColor: AppColors.aiTealLight,
+                      textColor: AppColors.aiTeal,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+
+              // Rich Markdown Body (never shows raw ** or ## or |---|)
+              AiMarkdownMessage(rawMarkdown: msg.message),
+
+              if (msg.retryAction != null) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: msg.retryAction,
+                  icon: const Icon(Icons.refresh, size: 15),
+                  label: const Text(
+                    'Retry Request',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.aiPrimaryGreen,
+                    side: BorderSide(
+                      color: AppColors.aiPrimaryGreen.withValues(alpha: 0.4),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(50, 32),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBadge({
+    required String label,
+    required Color bgColor,
+    required Color textColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: textColor,
         ),
       ),
     );

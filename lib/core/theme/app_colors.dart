@@ -48,6 +48,19 @@ class AppColors {
   static const Color categoryPaper = Color(0xFFD97706);
   static const Color categoryOrganic = Color(0xFF2E9D68);
 
+  // AI Assistant formatting palette
+  static const Color aiPrimaryGreen = Color(0xFF087F5B);
+  static const Color aiDarkGreen = Color(0xFF075B43);
+  static const Color aiLightGreen = Color(0xFFE5F5EE);
+  static const Color aiTeal = Color(0xFF0D9488);
+  static const Color aiTealLight = Color(0xFFE6FFFA);
+  static const Color aiWarningOrange = Color(0xFFF59E0B);
+  static const Color aiWarningText = Color(0xFFB45309);
+  static const Color aiWarningBg = Color(0xFFFFF7E6);
+  static const Color aiCriticalRed = Color(0xFFDC2626);
+  static const Color aiCriticalBg = Color(0xFFFEF2F2);
+  static const Color aiNormalText = Color(0xFF26332E);
+
   /// Returns the color associated with a waste category.
   static Color getCategoryColor(String category) {
     switch (category.toLowerCase()) {

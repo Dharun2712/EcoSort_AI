@@ -52,21 +52,32 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         currentIndex: _currentIndex,
         onTap: _onTabTapped,
       ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       floatingActionButton: _currentIndex == 0
-          ? FloatingActionButton.extended(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const AiAssistantScreen(),
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: FloatingActionButton.extended(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const AiAssistantScreen(),
+                    ),
+                  );
+                },
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.onPrimary,
+                elevation: 4,
+                shape: const StadiumBorder(),
+                extendedPadding: const EdgeInsets.symmetric(horizontal: 18),
+                extendedIconLabelSpacing: 8,
+                icon: const Icon(Icons.smart_toy_outlined, size: 20),
+                label: const Text(
+                  'Ask AI',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
                   ),
-                );
-              },
-              backgroundColor: AppColors.primary,
-              foregroundColor: AppColors.onPrimary,
-              icon: const Icon(Icons.smart_toy_outlined),
-              label: const Text(
-                'Ask AI',
-                style: TextStyle(fontWeight: FontWeight.w600),
+                ),
               ),
             )
           : null,

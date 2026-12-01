@@ -285,10 +285,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     color: AppColors.primary,
                     child: SingleChildScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 16,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 92),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
