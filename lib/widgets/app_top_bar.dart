@@ -9,6 +9,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onBackPressed;
   final int unreadCount;
   final VoidCallback? onNotificationTap;
+  final VoidCallback? onNotificationReturned;
 
   const AppTopBar({
     super.key,
@@ -18,6 +19,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.onBackPressed,
     this.unreadCount = 3,
     this.onNotificationTap,
+    this.onNotificationReturned,
   });
 
   @override
@@ -113,12 +115,13 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
           ),
           InkWell(
             onTap: onNotificationTap ??
-                () {
-                  Navigator.of(context).push(
+                () async {
+                  await Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => const NotificationsScreen(),
                     ),
                   );
+                  onNotificationReturned?.call();
                 },
             borderRadius: BorderRadius.circular(20),
             child: Stack(

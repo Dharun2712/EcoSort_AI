@@ -1,12 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:ecosort_ai/core/theme/app_colors.dart';
 import 'package:ecosort_ai/mock/mock_data.dart';
+import 'package:ecosort_ai/models/app_message.dart';
+import 'package:ecosort_ai/widgets/app_message_banner.dart';
 import 'package:ecosort_ai/widgets/app_top_bar.dart';
 import 'package:ecosort_ai/widgets/machine_subsystem_card.dart';
 import 'package:ecosort_ai/widgets/status_indicator.dart';
 
 class LiveMonitoringScreen extends StatefulWidget {
-  const LiveMonitoringScreen({super.key});
+  final String initialConnectionStatus;
+
+  const LiveMonitoringScreen({
+    super.key,
+    this.initialConnectionStatus = 'online',
+  });
 
   @override
   State<LiveMonitoringScreen> createState() => _LiveMonitoringScreenState();
@@ -15,6 +22,13 @@ class LiveMonitoringScreen extends StatefulWidget {
 class _LiveMonitoringScreenState extends State<LiveMonitoringScreen> {
   bool _isLoading = false;
   String _lastUpdate = MockData.lastUpdateTime;
+  late String _connectionStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    _connectionStatus = widget.initialConnectionStatus;
+  }
 
   Future<void> _refreshData() async {
     setState(() => _isLoading = true);
@@ -35,12 +49,13 @@ class _LiveMonitoringScreenState extends State<LiveMonitoringScreen> {
   void _showSensorDetailsDialog() {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
-        return Padding(
+        return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -49,12 +64,14 @@ class _LiveMonitoringScreenState extends State<LiveMonitoringScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Individual Sensor Telemetry',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.onSurface,
+                  const Expanded(
+                    child: Text(
+                      'Individual Sensor Telemetry',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.onSurface,
+                      ),
                     ),
                   ),
                   IconButton(
@@ -118,63 +135,65 @@ class _LiveMonitoringScreenState extends State<LiveMonitoringScreen> {
         border: Border.all(color: AppColors.outlineVariant),
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppColors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+          Container(
+            width: 8,
+            height: 36,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(4),
+            ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                status,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.primary,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.onSurface,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                pin,
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontFamily: 'monospace',
-                  color: AppColors.onSurfaceVariant,
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.onSurfaceVariant,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  status,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  pin,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontFamily: 'monospace',
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -207,6 +226,19 @@ class _LiveMonitoringScreenState extends State<LiveMonitoringScreen> {
                       color: AppColors.primary,
                       backgroundColor: AppColors.primaryContainer,
                       minHeight: 2,
+                    ),
+                  ),
+                if (_connectionStatus != 'online')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: AppMessageBanner(
+                      message: AppMessage.create(
+                        type: AppMessageType.offline,
+                        title: 'Machine Offline',
+                        message:
+                            'ESP32-S3 heartbeat missed. Old telemetry is preserved as cached data and not displayed as live.',
+                        retryAction: _refreshData,
+                      ),
                     ),
                   ),
                 // Machine Connectivity Header Card
@@ -289,7 +321,7 @@ class _LiveMonitoringScreenState extends State<LiveMonitoringScreen> {
                   ),
                 ],
               ),
-              const StatusIndicator(status: 'online'),
+              StatusIndicator(status: _connectionStatus),
             ],
           ),
           const SizedBox(height: 14),

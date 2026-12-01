@@ -1,0 +1,4 @@
+project_id = "jrijmndjwkcgghyqpevj"
+
+[functions.ecosort-ai-assistant]
+verify_jwt = false

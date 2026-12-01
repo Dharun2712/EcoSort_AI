@@ -1,11 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:ecosort_ai/core/theme/app_colors.dart';
+import 'package:ecosort_ai/models/app_message.dart';
 import 'package:ecosort_ai/models/bin_status.dart';
 import 'package:ecosort_ai/services/bin_service.dart';
+import 'package:ecosort_ai/widgets/app_message_banner.dart';
 import 'package:ecosort_ai/widgets/app_top_bar.dart';
 
 class BinManagementScreen extends StatefulWidget {
-  const BinManagementScreen({super.key});
+  final bool simulateOffline;
+
+  const BinManagementScreen({
+    super.key,
+    this.simulateOffline = false,
+  });
 
   @override
   State<BinManagementScreen> createState() => _BinManagementScreenState();
@@ -14,6 +21,8 @@ class BinManagementScreen extends StatefulWidget {
 class _BinManagementScreenState extends State<BinManagementScreen> {
   List<BinStatus> _bins = [];
   bool _isLoading = true;
+  bool _isStale = false;
+  AppMessage? _statusBanner;
 
   @override
   void initState() {
@@ -22,10 +31,31 @@ class _BinManagementScreenState extends State<BinManagementScreen> {
   }
 
   Future<void> _loadBins() async {
-    final bins = await BinService.fetchAll();
+    final result = await BinService.fetchAllWithStatus(
+      simulateNetworkError: widget.simulateOffline,
+    );
     if (mounted) {
+      AppMessage? banner;
+      if (result.isStale) {
+        banner = AppMessage.create(
+          type: AppMessageType.data_stale,
+          title: 'Cached Bin Status (Offline)',
+          message:
+              'Showing cached bin levels from ${result.fetchedAt.hour}:${result.fetchedAt.minute.toString().padLeft(2, '0')}. Write actions are disabled.',
+          retryAction: _loadBins,
+        );
+      } else if (result.isDemoData) {
+        banner = AppMessage.create(
+          type: AppMessageType.info,
+          title: 'Demonstration Bin Data',
+          message:
+              'Hardware ultrasonic fill-level sensors are not installed. Displaying sample preview percentages.',
+        );
+      }
       setState(() {
-        _bins = bins;
+        _bins = List<BinStatus>.from(result.data);
+        _isStale = result.isStale;
+        _statusBanner = banner;
         _isLoading = false;
       });
     }
@@ -76,21 +106,33 @@ class _BinManagementScreenState extends State<BinManagementScreen> {
             ElevatedButton(
               onPressed: () async {
                 Navigator.of(ctx).pop();
-                final updated = await BinService.markAsEmptied(bin.id);
-                if (mounted) {
-                  setState(() {
-                    final index = _bins.indexWhere((b) => b.id == bin.id);
-                    if (index != -1) {
-                      _bins[index] = updated;
-                    }
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('$categoryName marked as emptied (0%).'),
-                      backgroundColor: AppColors.primary,
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
+                try {
+                  final updated = await BinService.markAsEmptied(bin.id);
+                  if (mounted) {
+                    setState(() {
+                      final index = _bins.indexWhere((b) => b.id == bin.id);
+                      if (index != -1) {
+                        _bins[index] = updated;
+                      }
+                    });
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('$categoryName marked as emptied (0%).'),
+                        backgroundColor: AppColors.primary,
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Failed to update bin status. Please retry.'),
+                        backgroundColor: AppColors.error,
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
                 }
               },
               style: ElevatedButton.styleFrom(
@@ -151,6 +193,10 @@ class _BinManagementScreenState extends State<BinManagementScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (_statusBanner != null) ...[
+                        AppMessageBanner(message: _statusBanner!),
+                        const SizedBox(height: 14),
+                      ],
                       // Status Summary Strip
                       _buildStatusSummaryStrip(),
                       const SizedBox(height: 18),
@@ -373,7 +419,7 @@ class _BinManagementScreenState extends State<BinManagementScreen> {
                 ),
               ),
               ElevatedButton(
-                onPressed: () => _confirmEmptyBin(bin),
+                onPressed: _isStale ? null : () => _confirmEmptyBin(bin),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: buttonBgColor,
                   foregroundColor: buttonTextColor,

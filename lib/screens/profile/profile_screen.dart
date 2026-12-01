@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:ecosort_ai/core/theme/app_colors.dart';
-import 'package:ecosort_ai/mock/mock_data.dart';
+import 'package:ecosort_ai/models/machine.dart';
 import 'package:ecosort_ai/screens/auth/login_screen.dart';
 import 'package:ecosort_ai/services/auth_service.dart';
+import 'package:ecosort_ai/services/machine_service.dart';
+import 'package:ecosort_ai/services/notification_service.dart';
 import 'package:ecosort_ai/services/supabase_service.dart';
 import 'package:ecosort_ai/widgets/app_top_bar.dart';
+import 'package:ecosort_ai/widgets/status_indicator.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -15,7 +18,33 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   String _currentName = AuthService.userName;
-  final String _currentEmail = AuthService.userEmail;
+  String _currentEmail = AuthService.userEmail;
+  Machine? _machine;
+  int _unreadCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfileData();
+  }
+
+  Future<void> _loadProfileData() async {
+    try {
+      final profile = await AuthService.fetchCurrentProfile();
+      final machineRes = await MachineService.fetchMachineWithStatus();
+      final unread = await NotificationService.getUnreadCount();
+      if (mounted) {
+        setState(() {
+          if (profile != null) {
+            _currentName = profile.fullName;
+            if (profile.email.isNotEmpty) _currentEmail = profile.email;
+          }
+          _machine = machineRes.data;
+          _unreadCount = unread;
+        });
+      }
+    } catch (_) {}
+  }
 
   void _showEditProfileDialog() {
     final controller = TextEditingController(text: _currentName);
@@ -145,10 +174,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: const AppTopBar(
+      appBar: AppTopBar(
         title: 'Profile & Settings',
         subtitle: 'EcoSort AI · User Management',
-        unreadCount: 3,
+        unreadCount: _unreadCount,
+        onNotificationReturned: _loadProfileData,
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -251,49 +281,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.precision_manufacturing,
-                            color: AppColors.primary, size: 24),
-                        SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              MockData.machineName,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.onSurface,
-                              ),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          const Icon(Icons.precision_manufacturing,
+                              color: AppColors.primary, size: 24),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _machine?.machineName ?? 'No machine assigned',
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.onSurface,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  _machine?.location ??
+                                      (_machine?.machineCode ?? 'Awaiting unit link'),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppColors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
-                            SizedBox(height: 2),
-                            Text(
-                              MockData.machineLocation,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: AppColors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryContainer,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Text(
-                        'Online',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.onPrimaryContainer,
-                        ),
-                      ),
+                    StatusIndicator(
+                      status: _machine != null
+                          ? MachineService.evaluateHealth(_machine!)
+                              .machine
+                              .connectionStatus
+                          : 'offline',
                     ),
                   ],
                 ),

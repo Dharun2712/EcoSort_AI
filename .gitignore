@@ -32,6 +32,9 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+.kotlin/
+android/.kotlin/
+supabase/.temp/
 
 # Symbolication related
 app.*.symbols

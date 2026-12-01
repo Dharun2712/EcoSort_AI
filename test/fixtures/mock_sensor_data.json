@@ -1,0 +1,41 @@
+{
+  "timestamp": "2026-11-30T10:42:15Z",
+  "machine_id": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+  "machine_code": "ECO-001",
+  "sensors": {
+    "inductive_proximity": {
+      "gpio": 32,
+      "detected": false,
+      "status": "normal",
+      "signal": "LOW",
+      "material": "non-metallic"
+    },
+    "capacitive_moisture": {
+      "gpio": 34,
+      "adc_channel": "ADC1_CH6",
+      "raw_value": 820,
+      "relative_humidity_percentage": 12.4,
+      "status": "dry",
+      "threshold_wet": 2400
+    },
+    "tcs3200_colour": {
+      "pins": { "s0": 14, "s1": 27, "s2": 26, "s3": 25, "out": 33 },
+      "rgb": { "red": 42, "green": 110, "blue": 198 },
+      "dominant_wavelength": "blue-cyan",
+      "reflectance": "specular",
+      "detected_profile": "PET_polymer"
+    }
+  },
+  "subsystems": {
+    "conveyor_belt": {
+      "driver": "L298N",
+      "speed_rpm": 60,
+      "status": "running"
+    },
+    "sorting_servos": {
+      "diverters": 4,
+      "status": "ready",
+      "current_angle": 90
+    }
+  }
+}

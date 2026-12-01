@@ -1,68 +1,430 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ecosort_ai/core/theme/app_colors.dart';
 import 'package:ecosort_ai/mock/mock_data.dart';
+import 'package:ecosort_ai/models/app_message.dart';
+import 'package:ecosort_ai/models/bin_status.dart';
+import 'package:ecosort_ai/models/machine.dart';
+import 'package:ecosort_ai/models/sorting_log.dart';
+import 'package:ecosort_ai/models/user_profile.dart';
+import 'package:ecosort_ai/screens/ai_assistant/ai_assistant_screen.dart';
 import 'package:ecosort_ai/screens/analytics/analytics_screen.dart';
+import 'package:ecosort_ai/screens/auth/login_screen.dart';
 import 'package:ecosort_ai/services/auth_service.dart';
+import 'package:ecosort_ai/services/bin_service.dart';
+import 'package:ecosort_ai/services/machine_service.dart';
+import 'package:ecosort_ai/services/notification_service.dart';
+import 'package:ecosort_ai/services/supabase_service.dart';
+import 'package:ecosort_ai/services/waste_service.dart';
+import 'package:ecosort_ai/widgets/app_message_banner.dart';
 import 'package:ecosort_ai/widgets/app_top_bar.dart';
 import 'package:ecosort_ai/widgets/status_indicator.dart';
 
-class DashboardScreen extends StatelessWidget {
+class DashboardScreen extends StatefulWidget {
   final void Function(int index)? onNavigateTab;
+  final bool simulateError;
 
   const DashboardScreen({
     super.key,
     this.onNavigateTab,
+    this.simulateError = false,
   });
 
   @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  bool _isLoading = true;
+  bool _isRefreshing = false;
+  bool _isDemoData = false;
+  bool _isStale = false;
+  bool _isUnauthenticated = false;
+  String? _errorMessage;
+  DateTime? _lastSyncedAt;
+
+  UserProfile? _profile;
+  Machine? _machine;
+  MachineHealthState? _machineHealth;
+  WasteDashboardStats _wasteStats = WasteDashboardStats.empty();
+  List<BinStatus> _bins = [];
+  List<SortingLog> _sortingLogs = [];
+  int _unreadNotifications = 0;
+
+  RealtimeChannel? _realtimeChannel;
+  Timer? _realtimeDebounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDashboardData();
+    _setupRealtimeSubscription();
+  }
+
+  @override
+  void dispose() {
+    _realtimeDebounce?.cancel();
+    if (_realtimeChannel != null && SupabaseService.isInitialized) {
+      SupabaseService.client.removeChannel(_realtimeChannel!);
+    }
+    super.dispose();
+  }
+
+  void _setupRealtimeSubscription() {
+    if (!SupabaseService.isInitialized ||
+        SupabaseService.client.auth.currentUser == null) {
+      return;
+    }
+
+    try {
+      final client = SupabaseService.client;
+      _realtimeChannel = client
+          .channel('dashboard_realtime_${client.auth.currentUser!.id}')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'machines',
+            callback: (_) => _scheduleRealtimeRefresh(),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'waste_records',
+            callback: (_) => _scheduleRealtimeRefresh(),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'bin_status',
+            callback: (_) => _scheduleRealtimeRefresh(),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'sorting_logs',
+            callback: (_) => _scheduleRealtimeRefresh(),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'notifications',
+            callback: (_) => _scheduleRealtimeRefresh(),
+          )
+          .subscribe();
+    } catch (_) {
+      // Realtime optional fallback: manual refresh remains functional
+    }
+  }
+
+  void _scheduleRealtimeRefresh() {
+    _realtimeDebounce?.cancel();
+    _realtimeDebounce = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) {
+        _loadDashboardData(isRefresh: true);
+      }
+    });
+  }
+
+  Future<void> _loadDashboardData({bool isRefresh = false}) async {
+    if (isRefresh && mounted) {
+      setState(() => _isRefreshing = true);
+    }
+
+    if (widget.simulateError) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isRefreshing = false;
+          _isStale = true;
+          _errorMessage =
+              'Unable to reach Supabase backend. Check your connection and retry.';
+        });
+      }
+      return;
+    }
+
+    // Enforce authentication when Supabase is active
+    if (SupabaseService.isInitialized &&
+        SupabaseService.client.auth.currentUser == null) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isRefreshing = false;
+          _isUnauthenticated = true;
+          _errorMessage = 'Please sign in to access your EcoSort AI dashboard.';
+        });
+      }
+      return;
+    }
+
+    try {
+      final profileFuture = AuthService.fetchCurrentProfile();
+      final machineFuture = MachineService.fetchMachineWithStatus();
+      final unreadFuture = NotificationService.getUnreadCount();
+
+      final profile = await profileFuture;
+      final machineRes = await machineFuture;
+      final unreadCount = await unreadFuture;
+
+      final machine = machineRes.data;
+      final machineId = machine?.id;
+
+      final statsRes = await WasteService.fetchDashboardStats(machineId: machineId);
+      final binsRes = await BinService.fetchAllWithStatus(machineId: machineId);
+      final logsRes = await WasteService.fetchRecentSortingLogs(
+        machineId: machineId,
+        limit: 5,
+      );
+
+      final anyStale = machineRes.isStale ||
+          statsRes.isStale ||
+          binsRes.isStale ||
+          logsRes.isStale;
+      final anyDemo = machineRes.isDemoData ||
+          statsRes.isDemoData ||
+          binsRes.isDemoData ||
+          logsRes.isDemoData;
+
+      final firstError = machineRes.error?.message ??
+          statsRes.error?.message ??
+          binsRes.error?.message ??
+          logsRes.error?.message;
+
+      if (mounted) {
+        setState(() {
+          _profile = profile;
+          _machine = machine;
+          _machineHealth = machine != null
+              ? MachineService.evaluateHealth(machine)
+              : null;
+          _wasteStats = statsRes.data;
+          _bins = binsRes.data;
+          _sortingLogs = logsRes.data;
+          _unreadNotifications = unreadCount;
+          _isDemoData = anyDemo;
+          _isStale = anyStale;
+          _isUnauthenticated = false;
+          _errorMessage = anyStale ? firstError : null;
+          _lastSyncedAt = DateTime.now();
+          _isLoading = false;
+          _isRefreshing = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isRefreshing = false;
+          _isStale = true;
+          _errorMessage =
+              'Failed to load dashboard data from Supabase. Tap Retry to try again.';
+        });
+      }
+    }
+  }
+
+  Future<void> _refreshUnreadOnly() async {
+    final count = await NotificationService.getUnreadCount();
+    if (mounted) {
+      setState(() => _unreadNotifications = count);
+    }
+  }
+
+  String _formatLastSeen(DateTime? lastSeen) {
+    if (lastSeen == null) return 'No heartbeat';
+    final diff = DateTime.now().difference(lastSeen);
+    if (diff.inSeconds < 60) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} mins ago';
+    if (diff.inHours < 24) return '${diff.inHours} hrs ago';
+    return DateFormat('MMM d, hh:mm a').format(lastSeen.toLocal());
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final userName = AuthService.userName;
-    final greeting = 'Good Morning, ${userName.split(' ').first}';
+    final displayName = _profile?.fullName ?? AuthService.userName;
+    final firstName = displayName.trim().isNotEmpty
+        ? displayName.trim().split(' ').first
+        : 'Admin';
+    final greeting = 'Good Morning, $firstName';
 
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppTopBar(
         title: greeting,
-        subtitle: 'Welcome to EcoSort AI',
-        unreadCount: 3,
+        subtitle: _profile?.email.isNotEmpty == true
+            ? _profile!.email
+            : 'Welcome to EcoSort AI',
+        unreadCount: _unreadNotifications,
+        onNotificationReturned: _refreshUnreadOnly,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Notice Banner
-              _buildNoticeBanner(),
-              const SizedBox(height: 20),
+        child: _isLoading
+            ? const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(color: AppColors.primary),
+                    SizedBox(height: 12),
+                    Text(
+                      'Syncing telemetry with Supabase...',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : _isUnauthenticated
+                ? _buildUnauthenticatedState(context)
+                : RefreshIndicator(
+                    onRefresh: () => _loadDashboardData(isRefresh: true),
+                    color: AppColors.primary,
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 16,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (_isRefreshing)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 12),
+                              child: LinearProgressIndicator(
+                                color: AppColors.primary,
+                                backgroundColor: AppColors.primaryContainer,
+                                minHeight: 2,
+                              ),
+                            ),
 
-              // Machine Overview Card
-              _buildMachineOverviewCard(),
-              const SizedBox(height: 24),
+                          // Status / Demo / Error Banner
+                          _buildStatusBanner(),
+                          const SizedBox(height: 20),
 
-              // Collection Overview
-              _buildCollectionOverview(context),
-              const SizedBox(height: 24),
+                          // Machine Overview Card
+                          _buildMachineOverviewCard(),
+                          const SizedBox(height: 24),
 
-              // Bin Capacity Section
-              _buildBinCapacitySection(),
-              const SizedBox(height: 24),
+                          // Collection Overview
+                          _buildCollectionOverview(context),
+                          const SizedBox(height: 24),
 
-              // Quick Actions
-              _buildQuickActions(context),
-              const SizedBox(height: 24),
+                          // Bin Capacity Section
+                          _buildBinCapacitySection(),
+                          const SizedBox(height: 24),
 
-              // Recent Activity
-              _buildRecentActivity(),
-              const SizedBox(height: 24),
-            ],
-          ),
+                          // Quick Actions
+                          _buildQuickActions(context),
+                          const SizedBox(height: 24),
+
+                          // Recent Activity
+                          _buildRecentActivity(),
+                          const SizedBox(height: 24),
+                        ],
+                      ),
+                    ),
+                  ),
+      ),
+    );
+  }
+
+  Widget _buildUnauthenticatedState(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppMessageBanner(
+              message: AppMessage.create(
+                type: AppMessageType.authentication,
+                title: 'Authentication Required',
+                message: _errorMessage ?? 'Please sign in to view your machine telemetry.',
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(context).pushReplacement(
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                );
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.onPrimary,
+              ),
+              child: const Text('Go to Sign In'),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildNoticeBanner() {
+  Widget _buildStatusBanner() {
+    if (_isStale || _errorMessage != null) {
+      return AppMessageBanner(
+        message: AppMessage.create(
+          type: AppMessageType.data_stale,
+          title: 'Sync Issue · Showing Cached Data',
+          message: _errorMessage ?? 'Unable to reach Supabase backend.',
+          retryAction: () => _loadDashboardData(isRefresh: true),
+        ),
+      );
+    }
+
+    if (_isDemoData) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.warningContainer,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppColors.outlineVariant),
+        ),
+        child: const Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Icon(Icons.science_outlined, size: 18, color: AppColors.onWarningContainer),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Demo Mode · Sample Preview Data',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.onWarningContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              'DEMO',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                fontFamily: 'monospace',
+                color: AppColors.onWarningContainer,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final syncText = _lastSyncedAt != null
+        ? DateFormat('hh:mm:ss a').format(_lastSyncedAt!)
+        : 'Just now';
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
@@ -70,27 +432,31 @@ class DashboardScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AppColors.outlineVariant),
       ),
-      child: const Row(
+      child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Icon(Icons.cloud_sync, size: 18, color: AppColors.primary),
-              SizedBox(width: 8),
-              Text(
-                'Sample Preview · Ready for Supabase',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.onPrimaryContainer,
+          const Expanded(
+            child: Row(
+              children: [
+                Icon(Icons.cloud_done_outlined, size: 18, color: AppColors.primary),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Supabase Connected · Live Sync',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.onPrimaryContainer,
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           Text(
-            'v1.0',
-            style: TextStyle(
-              fontSize: 12,
+            syncText,
+            style: const TextStyle(
+              fontSize: 11,
               fontWeight: FontWeight.w600,
               fontFamily: 'monospace',
               color: AppColors.primary,
@@ -102,6 +468,23 @@ class DashboardScreen extends StatelessWidget {
   }
 
   Widget _buildMachineOverviewCard() {
+    final machine = _machine;
+    if (machine == null) {
+      return AppMessageBanner(
+        message: AppMessage.create(
+          type: AppMessageType.empty,
+          title: 'No Machine Registered',
+          message:
+              'No EcoSort machine is assigned to your account yet. Seed or register a machine in Supabase to view live telemetry.',
+          retryAction: () => _loadDashboardData(isRefresh: true),
+        ),
+      );
+    }
+
+    final effectiveStatus =
+        _machineHealth?.machine.connectionStatus ?? machine.connectionStatus;
+    final lastUpdatedText = _formatLastSeen(machine.lastSeen);
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -116,46 +499,50 @@ class DashboardScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: AppColors.primaryContainer,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(
-                      Icons.precision_manufacturing,
-                      color: AppColors.primary,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        MockData.machineName,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.onSurface,
-                        ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryContainer,
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                      SizedBox(height: 2),
-                      Text(
-                        MockData.machineLocation,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.onSurfaceVariant,
-                        ),
+                      child: const Icon(
+                        Icons.precision_manufacturing,
+                        color: AppColors.primary,
+                        size: 24,
                       ),
-                    ],
-                  ),
-                ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            machine.machineName,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            machine.location ?? machine.machineCode,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const StatusIndicator(status: 'online'),
+              StatusIndicator(status: effectiveStatus),
             ],
           ),
           const SizedBox(height: 16),
@@ -165,23 +552,23 @@ class DashboardScreen extends StatelessWidget {
               color: AppColors.surfaceContainerLow,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Row(
+            child: Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Controller',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppColors.onSurfaceVariant,
                         ),
                       ),
-                      SizedBox(height: 4),
+                      const SizedBox(height: 4),
                       Text(
-                        MockData.machineController,
-                        style: TextStyle(
+                        '${machine.machineCode} · ESP32-S3',
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                           fontFamily: 'monospace',
@@ -195,17 +582,17 @@ class DashboardScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Last Updated',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppColors.onSurfaceVariant,
                         ),
                       ),
-                      SizedBox(height: 4),
+                      const SizedBox(height: 4),
                       Text(
-                        MockData.lastUpdated,
-                        style: TextStyle(
+                        lastUpdatedText,
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                           fontFamily: 'monospace',
@@ -224,13 +611,16 @@ class DashboardScreen extends StatelessWidget {
   }
 
   Widget _buildCollectionOverview(BuildContext context) {
+    final numberFormat = NumberFormat('#,##0');
+    final counts = _wasteStats.categoryCounts;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Row(
+        Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
+            const Text(
               'Collection Overview',
               style: TextStyle(
                 fontSize: 18,
@@ -239,8 +629,8 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
             Text(
-              'This Month',
-              style: TextStyle(
+              _isDemoData ? 'Demo Preview' : 'Recorded Data',
+              style: const TextStyle(
                 fontSize: 13,
                 color: AppColors.onSurfaceVariant,
               ),
@@ -258,31 +648,31 @@ class DashboardScreen extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    const Text(
                       'Total Waste Items Collected',
                       style: TextStyle(
                         fontSize: 13,
                         color: AppColors.primaryContainer,
                       ),
                     ),
-                    SizedBox(height: 6),
+                    const SizedBox(height: 6),
                     Text(
-                      '1,428',
-                      style: TextStyle(
+                      numberFormat.format(_wasteStats.totalCount),
+                      style: const TextStyle(
                         fontSize: 32,
                         fontWeight: FontWeight.w700,
                         color: Colors.white,
                         letterSpacing: -0.5,
                       ),
                     ),
-                    SizedBox(height: 4),
+                    const SizedBox(height: 4),
                     Text(
-                      '+112 items today across 4 bins',
-                      style: TextStyle(
+                      '+${_wasteStats.todayCount} items today across ${_bins.length} bins',
+                      style: const TextStyle(
                         fontSize: 12,
                         color: AppColors.primaryContainer,
                       ),
@@ -313,7 +703,7 @@ class DashboardScreen extends StatelessWidget {
             Expanded(
               child: _buildCategoryStatMiniCard(
                 category: 'Plastic',
-                count: MockData.plasticCount.toString(),
+                count: numberFormat.format(counts['plastic'] ?? 0),
                 icon: Icons.local_drink_outlined,
                 iconColor: AppColors.categoryPlastic,
               ),
@@ -322,7 +712,7 @@ class DashboardScreen extends StatelessWidget {
             Expanded(
               child: _buildCategoryStatMiniCard(
                 category: 'Metal',
-                count: MockData.metalCount.toString(),
+                count: numberFormat.format(counts['metal'] ?? 0),
                 icon: Icons.build_outlined,
                 iconColor: AppColors.categoryMetal,
               ),
@@ -335,7 +725,7 @@ class DashboardScreen extends StatelessWidget {
             Expanded(
               child: _buildCategoryStatMiniCard(
                 category: 'Paper',
-                count: MockData.paperCount.toString(),
+                count: numberFormat.format(counts['paper'] ?? 0),
                 icon: Icons.description_outlined,
                 iconColor: AppColors.categoryPaper,
               ),
@@ -344,7 +734,7 @@ class DashboardScreen extends StatelessWidget {
             Expanded(
               child: _buildCategoryStatMiniCard(
                 category: 'Organic',
-                count: MockData.organicCount.toString(),
+                count: numberFormat.format(counts['organic'] ?? 0),
                 icon: Icons.compost,
                 iconColor: AppColors.categoryOrganic,
               ),
@@ -414,7 +804,7 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
             GestureDetector(
-              onTap: () => onNavigateTab?.call(3),
+              onTap: () => widget.onNavigateTab?.call(3),
               child: const Text(
                 'Manage all',
                 style: TextStyle(
@@ -426,58 +816,72 @@ class DashboardScreen extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _buildBinCapacityMiniCard(
-                category: 'Metal',
-                percentage: 42,
-                statusBadgeText: 'Normal',
-                statusBadgeColor: AppColors.primaryContainer,
-                statusTextColor: AppColors.onPrimaryContainer,
-                barColor: AppColors.secondary,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildBinCapacityMiniCard(
-                category: 'Plastic',
-                percentage: 82,
-                statusBadgeText: 'Warning',
-                statusBadgeColor: AppColors.warningContainer,
-                statusTextColor: AppColors.onWarningContainer,
-                barColor: AppColors.warning,
-              ),
-            ),
-          ],
+        const SizedBox(height: 4),
+        const Text(
+          'Stored fill levels (ultrasonic bin sensors pending hardware install)',
+          style: TextStyle(
+            fontSize: 11,
+            color: AppColors.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _buildBinCapacityMiniCard(
-                category: 'Paper',
-                percentage: 58,
-                statusBadgeText: 'Normal',
-                statusBadgeColor: AppColors.primaryContainer,
-                statusTextColor: AppColors.onPrimaryContainer,
-                barColor: AppColors.secondary,
-              ),
+        if (_bins.isEmpty)
+          AppMessageBanner(
+            message: AppMessage.create(
+              type: AppMessageType.empty,
+              title: 'No Bin Data Found',
+              message: 'No bin status entries found in Supabase for this machine.',
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildBinCapacityMiniCard(
-                category: 'Organic',
-                percentage: 94,
-                statusBadgeText: 'Full',
-                statusBadgeColor: AppColors.errorContainer,
-                statusTextColor: AppColors.onErrorContainer,
-                barColor: AppColors.error,
-              ),
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              mainAxisExtent: 114,
             ),
-          ],
-        ),
+            itemCount: _bins.length,
+            itemBuilder: (context, index) {
+              final bin = _bins[index];
+              final label = bin.wasteCategory.isNotEmpty
+                  ? '${bin.wasteCategory[0].toUpperCase()}${bin.wasteCategory.substring(1)}'
+                  : 'Bin';
+
+              Color badgeBg;
+              Color badgeTextColor;
+              Color barColor;
+              String badgeLabel;
+
+              if (bin.binStatus == 'full') {
+                badgeBg = AppColors.errorContainer;
+                badgeTextColor = AppColors.onErrorContainer;
+                barColor = AppColors.error;
+                badgeLabel = 'Full';
+              } else if (bin.binStatus == 'almost_full') {
+                badgeBg = AppColors.warningContainer;
+                badgeTextColor = AppColors.onWarningContainer;
+                barColor = AppColors.warning;
+                badgeLabel = 'Warning';
+              } else {
+                badgeBg = AppColors.primaryContainer;
+                badgeTextColor = AppColors.onPrimaryContainer;
+                barColor = AppColors.secondary;
+                badgeLabel = 'Normal';
+              }
+
+              return _buildBinCapacityMiniCard(
+                category: label,
+                percentage: bin.fillPercentage,
+                statusBadgeText: badgeLabel,
+                statusBadgeColor: badgeBg,
+                statusTextColor: badgeTextColor,
+                barColor: barColor,
+              );
+            },
+          ),
       ],
     );
   }
@@ -499,6 +903,7 @@ class DashboardScreen extends StatelessWidget {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -528,7 +933,6 @@ class DashboardScreen extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
           Text(
             '$percentage%',
             style: TextStyle(
@@ -539,11 +943,10 @@ class DashboardScreen extends StatelessWidget {
                   : statusTextColor,
             ),
           ),
-          const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: percentage / 100.0,
+              value: (percentage / 100.0).clamp(0.0, 1.0),
               minHeight: 6,
               backgroundColor: AppColors.surfaceContainer,
               valueColor: AlwaysStoppedAnimation<Color>(barColor),
@@ -558,13 +961,39 @@ class DashboardScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Quick Actions',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: AppColors.onSurface,
-          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Quick Actions',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppColors.onSurface,
+              ),
+            ),
+            GestureDetector(
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const AiAssistantScreen()),
+                );
+              },
+              child: const Row(
+                children: [
+                  Icon(Icons.smart_toy_outlined, size: 16, color: AppColors.primary),
+                  SizedBox(width: 4),
+                  Text(
+                    'Ask AI Assistant',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         Row(
@@ -573,7 +1002,7 @@ class DashboardScreen extends StatelessWidget {
               child: _buildQuickActionButton(
                 icon: Icons.monitor_heart_outlined,
                 label: 'Live Monitoring',
-                onTap: () => onNavigateTab?.call(1),
+                onTap: () => widget.onNavigateTab?.call(1),
               ),
             ),
             const SizedBox(width: 12),
@@ -581,7 +1010,7 @@ class DashboardScreen extends StatelessWidget {
               child: _buildQuickActionButton(
                 icon: Icons.history,
                 label: 'Waste History',
-                onTap: () => onNavigateTab?.call(2),
+                onTap: () => widget.onNavigateTab?.call(2),
               ),
             ),
           ],
@@ -593,7 +1022,7 @@ class DashboardScreen extends StatelessWidget {
               child: _buildQuickActionButton(
                 icon: Icons.delete_outline,
                 label: 'Bin Management',
-                onTap: () => onNavigateTab?.call(3),
+                onTap: () => widget.onNavigateTab?.call(3),
               ),
             ),
             const SizedBox(width: 12),
@@ -658,14 +1087,31 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
+  IconData _getCategoryIcon(String category) {
+    switch (category.toLowerCase()) {
+      case 'metal':
+        return Icons.build_outlined;
+      case 'plastic':
+        return Icons.local_drink_outlined;
+      case 'paper':
+        return Icons.description_outlined;
+      case 'organic':
+        return Icons.compost;
+      default:
+        return Icons.recycling;
+    }
+  }
+
   Widget _buildRecentActivity() {
+    final machineCode = _machine?.machineCode ?? MockData.machineCode;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Row(
+        Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
+            const Text(
               'Recent Activity',
               style: TextStyle(
                 fontSize: 18,
@@ -674,8 +1120,10 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
             Text(
-              'Latest 3 events',
-              style: TextStyle(
+              _sortingLogs.isEmpty
+                  ? '0 events'
+                  : 'Latest ${_sortingLogs.length} events',
+              style: const TextStyle(
                 fontSize: 13,
                 color: AppColors.onSurfaceVariant,
               ),
@@ -683,44 +1131,48 @@ class DashboardScreen extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        Container(
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.outlineVariant),
+        if (_sortingLogs.isEmpty)
+          AppMessageBanner(
+            message: AppMessage.create(
+              type: AppMessageType.empty,
+              title: 'No Sorting Activity',
+              message: 'No sorting logs recorded in Supabase yet.',
+            ),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Column(
+              children: List.generate(_sortingLogs.length, (index) {
+                final log = _sortingLogs[index];
+                final isSuccess = log.sortingResult.toLowerCase() == 'success';
+                final catName = log.detectedCategory.isNotEmpty
+                    ? '${log.detectedCategory[0].toUpperCase()}${log.detectedCategory.substring(1)}'
+                    : 'Waste';
+                final title = log.itemDescription ?? '$catName Sorted';
+                final formattedTime =
+                    DateFormat('hh:mm a').format(log.recordedAt.toLocal());
+
+                return _buildActivityItem(
+                  title: title,
+                  subtitle: '$formattedTime · $machineCode',
+                  icon: isSuccess
+                      ? _getCategoryIcon(log.detectedCategory)
+                      : Icons.error_outline,
+                  iconColor: isSuccess
+                      ? AppColors.getCategoryColor(log.detectedCategory)
+                      : AppColors.error,
+                  badgeText: isSuccess ? 'Success' : 'Failed',
+                  isSuccess: isSuccess,
+                  showDivider: index < _sortingLogs.length - 1,
+                );
+              }),
+            ),
           ),
-          child: Column(
-            children: [
-              _buildActivityItem(
-                title: 'Plastic Sorted',
-                subtitle: '10:42 AM · ECO-001',
-                icon: Icons.local_drink_outlined,
-                iconColor: AppColors.categoryPlastic,
-                badgeText: 'Success',
-                isSuccess: true,
-                showDivider: true,
-              ),
-              _buildActivityItem(
-                title: 'Metal Sorted',
-                subtitle: '10:39 AM · ECO-001',
-                icon: Icons.build_outlined,
-                iconColor: AppColors.categoryMetal,
-                badgeText: 'Success',
-                isSuccess: true,
-                showDivider: true,
-              ),
-              _buildActivityItem(
-                title: 'Organic Jam Retry',
-                subtitle: '10:31 AM · ECO-001',
-                icon: Icons.error_outline,
-                iconColor: AppColors.error,
-                badgeText: 'Failed',
-                isSuccess: false,
-                showDivider: false,
-              ),
-            ],
-          ),
-        ),
       ],
     );
   }
@@ -741,43 +1193,47 @@ class DashboardScreen extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: isSuccess
-                          ? AppColors.surfaceContainerLow
-                          : AppColors.errorContainer,
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: isSuccess
+                            ? AppColors.surfaceContainerLow
+                            : AppColors.errorContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(icon, color: iconColor, size: 20),
                     ),
-                    child: Icon(icon, color: iconColor, size: 20),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.onSurface,
-                        ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontFamily: 'monospace',
+                              color: AppColors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontFamily: 'monospace',
-                          color: AppColors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),

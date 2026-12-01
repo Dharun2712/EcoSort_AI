@@ -14,8 +14,8 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController(text: 'admin@ecosort.ai');
-  final _passwordController = TextEditingController(text: 'password123');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
@@ -143,7 +143,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     keyboardType: TextInputType.emailAddress,
                     decoration: InputDecoration(
                       prefixIcon: const Icon(Icons.email_outlined, size: 20),
-                      hintText: 'name@organization.com',
+                      hintText: 'e.g. user@example.com',
                       filled: true,
                       fillColor: AppColors.surface,
                       border: OutlineInputBorder(
@@ -195,7 +195,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           setState(() => _obscurePassword = !_obscurePassword);
                         },
                       ),
-                      hintText: '••••••••',
+                      hintText: 'e.g. Password123 (min. 6 characters)',
                       filled: true,
                       fillColor: AppColors.surface,
                       border: OutlineInputBorder(

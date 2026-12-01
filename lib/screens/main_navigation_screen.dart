@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:ecosort_ai/core/theme/app_colors.dart';
+import 'package:ecosort_ai/screens/ai_assistant/ai_assistant_screen.dart';
 import 'package:ecosort_ai/screens/bins/bin_management_screen.dart';
 import 'package:ecosort_ai/screens/dashboard/dashboard_screen.dart';
 import 'package:ecosort_ai/screens/monitoring/live_monitoring_screen.dart';
@@ -50,6 +52,24 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         currentIndex: _currentIndex,
         onTap: _onTabTapped,
       ),
+      floatingActionButton: _currentIndex == 0
+          ? FloatingActionButton.extended(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const AiAssistantScreen(),
+                  ),
+                );
+              },
+              backgroundColor: AppColors.primary,
+              foregroundColor: AppColors.onPrimary,
+              icon: const Icon(Icons.smart_toy_outlined),
+              label: const Text(
+                'Ask AI',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            )
+          : null,
     );
   }
 }

@@ -29,4 +29,10 @@ class AppConstants {
   /// Supabase publishable API key.
   static const String supabaseAnonKey =
       'sb_publishable_04AZ4JYZAcMPNNbAllXJRA_SFJQAqrX';
+
+  /// Supabase Edge Function name for secure Groq AI proxying.
+  static const String groqEdgeFunctionName = 'ecosort-ai-assistant';
+
+  /// Active Groq LLM model invoked by the Supabase Edge Function.
+  static const String groqModel = 'openai/gpt-oss-20b';
 }
