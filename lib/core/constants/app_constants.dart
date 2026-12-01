@@ -2,7 +2,7 @@ class AppConstants {
   AppConstants._();
 
   /// Application name displayed throughout the UI.
-  static const String appName = 'EcoSort AI';
+  static const String appName = 'EcoSort';
 
   /// Default machine code used when no machine is configured.
   static const String defaultMachineCode = 'ECO-001';

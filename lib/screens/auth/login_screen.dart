@@ -68,22 +68,31 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   Center(
                     child: Container(
-                      width: 64,
-                      height: 64,
+                      width: 84,
+                      height: 84,
                       decoration: BoxDecoration(
-                        color: AppColors.primaryContainer,
-                        borderRadius: BorderRadius.circular(16),
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.primary.withValues(alpha: 0.12),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                       ),
-                      child: const Icon(
-                        Icons.recycling,
-                        color: AppColors.primary,
-                        size: 38,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Image.asset(
+                          'assets/images/ecosort_logo.png',
+                          fit: BoxFit.contain,
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(height: 20),
                   const Text(
-                    'Welcome to EcoSort AI',
+                    'Welcome to EcoSort',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 24,

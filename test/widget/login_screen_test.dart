@@ -17,7 +17,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Title & Subtitle
-    expect(find.text('Welcome to EcoSort AI'), findsOneWidget);
+    expect(find.text('Welcome to EcoSort'), findsOneWidget);
     expect(find.text('Sign In'), findsOneWidget);
     expect(find.text('Forgot Password?'), findsOneWidget);
     expect(find.text('Register'), findsOneWidget);
